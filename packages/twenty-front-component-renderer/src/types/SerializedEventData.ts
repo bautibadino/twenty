@@ -44,6 +44,7 @@ export type SerializedEventData = {
   inputType?: string;
   data?: string;
   clipboardText?: string;
+  clipboardFiles?: SerializedFileData[];
   value?: string;
   nativeEditSequence?: number;
   selectionStart?: number;

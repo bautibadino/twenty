@@ -1,6 +1,8 @@
 import { isFunction, isObject, isString } from '@sniptt/guards';
+import { isDefined } from 'twenty-shared/utils';
 
 import { MAX_SERIALIZED_EVENT_TEXT_LENGTH } from '@/host/events/constants/MaxSerializedEventTextLength';
+import { serializeFileList } from '@/host/events/utils/serializeFileList';
 import { type SerializedEventData } from '@/types/SerializedEventData';
 
 export const applyPasteClipboardText = (
@@ -17,18 +19,22 @@ export const applyPasteClipboardText = (
     return;
   }
 
-  const getData = (clipboardData as Record<string, unknown>).getData;
+  const { getData, files } = clipboardData as Record<string, unknown>;
 
-  if (!isFunction(getData)) {
-    return;
+  if (isFunction(getData)) {
+    const clipboardText = getData.call(clipboardData, 'text');
+
+    if (isString(clipboardText)) {
+      serializedEvent.clipboardText = clipboardText.slice(
+        0,
+        MAX_SERIALIZED_EVENT_TEXT_LENGTH,
+      );
+    }
   }
 
-  const clipboardText = getData.call(clipboardData, 'text');
+  const clipboardFiles = serializeFileList(files);
 
-  if (isString(clipboardText)) {
-    serializedEvent.clipboardText = clipboardText.slice(
-      0,
-      MAX_SERIALIZED_EVENT_TEXT_LENGTH,
-    );
+  if (isDefined(clipboardFiles) && clipboardFiles.length > 0) {
+    serializedEvent.clipboardFiles = clipboardFiles;
   }
 };

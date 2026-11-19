@@ -186,6 +186,42 @@ describe('serializeEvent', () => {
     expect(result.clipboardText).toHaveLength(MAX_SERIALIZED_EVENT_TEXT_LENGTH);
   });
 
+  it('should forward the files pasted from the clipboard', () => {
+    const file = new File(['image'], 'screenshot.png', {
+      type: 'image/png',
+      lastModified: 1700000000000,
+    });
+
+    const result = serializeEvent({
+      type: 'paste',
+      clipboardData: { getData: () => '', files: [file] },
+    });
+
+    expect(result.clipboardFiles).toEqual([file]);
+    expect(result.clipboardFiles?.[0]).toBe(file);
+  });
+
+  it('should forward pasted files when clipboard data has no getData', () => {
+    const file = new File(['image'], 'screenshot.png', { type: 'image/png' });
+
+    const result = serializeEvent({
+      type: 'paste',
+      clipboardData: { files: [file] },
+    });
+
+    expect(result.clipboardFiles).toEqual([file]);
+    expect(result.clipboardText).toBeUndefined();
+  });
+
+  it('should omit clipboard files when nothing was pasted as a file', () => {
+    const result = serializeEvent({
+      type: 'paste',
+      clipboardData: { getData: () => 'text', files: [] },
+    });
+
+    expect(result).toEqual({ type: 'paste', clipboardText: 'text' });
+  });
+
   it('should never read clipboard data on copy and cut events', () => {
     const getData = jest.fn(() => 'selected text');
 
