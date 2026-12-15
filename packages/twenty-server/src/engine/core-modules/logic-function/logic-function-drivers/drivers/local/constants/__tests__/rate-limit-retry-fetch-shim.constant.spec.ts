@@ -27,16 +27,33 @@ const rateLimitedGraphqlResponse = (retryAfterMs: number) =>
 const okGraphqlResponse = () =>
   jsonResponse({ data: { notes: { edges: [] } } });
 
+const rateLimitedRestResponse = (retryAfterSeconds: string) =>
+  new Response('{"statusCode":429,"error":"RATE_LIMITED"}', {
+    status: 429,
+    headers: {
+      'retry-after': retryAfterSeconds,
+      'x-ratelimit-limit': '500',
+      'x-ratelimit-remaining': '0',
+    },
+  });
+
 const runShim = (
   responses: Array<() => Response>,
   env: Record<string, string> = { TWENTY_API_URL: API_URL },
+  { holdWaits = false }: { holdWaits?: boolean } = {},
 ) => {
   const calls: FetchCall[] = [];
   const waits: number[] = [];
-  // Jest fakes timers globally; record each wait and resolve it at once
+  // Jest fakes timers globally; record each wait and, unless the test holds
+  // them to abort meanwhile, resolve it at once
   const recordingSetTimeout = (callback: () => void, ms: number) => {
     waits.push(ms);
-    callback();
+
+    if (!holdWaits) {
+      callback();
+    }
+
+    return waits.length;
   };
   const fakeFetch = async (input: unknown, init?: RequestInit) => {
     calls.push({ input, init });
@@ -55,6 +72,8 @@ const runShim = (
     Request,
     Response,
     setTimeout: recordingSetTimeout,
+    clearTimeout: () => {},
+    TextDecoder,
     fetch: fakeFetch,
   } as Record<string, unknown>;
 
@@ -201,11 +220,7 @@ describe('RATE_LIMIT_RETRY_FETCH_SHIM_SOURCE', () => {
 
   it('resends a REST call answered with 429 after its Retry-After', async () => {
     const { calls, fetch } = runShim([
-      () =>
-        new Response('{"statusCode":429}', {
-          status: 429,
-          headers: { 'retry-after': '0' },
-        }),
+      () => rateLimitedRestResponse('0'),
       () => new Response('{"data":{}}', { status: 200 }),
     ]);
 
@@ -226,18 +241,137 @@ describe('RATE_LIMIT_RETRY_FETCH_SHIM_SOURCE', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('resends a Request object with its body', async () => {
+  it('hands back a 429 without the rate-limit headers unchanged', async () => {
     const { calls, fetch } = runShim([
-      () => rateLimitedGraphqlResponse(1),
-      () => okGraphqlResponse(),
+      () =>
+        new Response('{"statusCode":429}', {
+          status: 429,
+          headers: { 'retry-after': '0' },
+        }),
     ]);
+
+    const response = await fetch(`${API_URL}/rest/people`);
+
+    expect(response.status).toBe(429);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('never resends a call to a route trigger, whose function may already have run', async () => {
+    const { calls, fetch } = runShim([() => rateLimitedRestResponse('0')]);
+
+    const response = await fetch(`${API_URL}/s/fathom/webhook`, {
+      method: 'POST',
+      body: '{"event":"created"}',
+    });
+
+    expect(response.status).toBe(429);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('resends a Request object without a body', async () => {
+    const { calls, fetch } = runShim([
+      () => rateLimitedRestResponse('0'),
+      () => new Response('{"data":{}}', { status: 200 }),
+    ]);
+
+    const response = await fetch(new Request(`${API_URL}/rest/people`));
+
+    expect(response.status).toBe(200);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('never resends a Request object that carries its own body', async () => {
+    const { calls, fetch } = runShim([() => rateLimitedGraphqlResponse(1)]);
 
     await fetch(
       new Request(`${API_URL}/graphql`, { method: 'POST', body: '{"a":1}' }),
     );
 
+    expect(calls).toHaveLength(1);
+  });
+
+  it('resends a used Request object whose body is replaced by init.body', async () => {
+    const { calls, fetch } = runShim([
+      () => rateLimitedGraphqlResponse(1),
+      () => okGraphqlResponse(),
+    ]);
+    const usedRequest = new Request(`${API_URL}/graphql`, {
+      method: 'POST',
+      body: '{"a":1}',
+    });
+
+    await usedRequest.text();
+
+    const response = await fetch(usedRequest, { body: '{"b":2}' });
+
+    expect(response.status).toBe(200);
     expect(calls).toHaveLength(2);
-    expect(await (calls[1].input as Request).text()).toBe('{"a":1}');
+    expect(calls[1].init?.body).toBe('{"b":2}');
+  });
+
+  it('stops waiting and rejects as soon as the signal is aborted', async () => {
+    const { calls, waits, fetch } = runShim(
+      [() => rateLimitedGraphqlResponse(1000)],
+      undefined,
+      { holdWaits: true },
+    );
+    const abortController = new AbortController();
+
+    const pending = fetch(`${API_URL}/graphql`, {
+      method: 'POST',
+      body: '{}',
+      signal: abortController.signal,
+    });
+
+    // Jest fakes timers globally, so let the shim reach its wait through
+    // microtasks only
+    for (let tick = 0; tick < 1000 && waits.length === 0; tick++) {
+      await Promise.resolve();
+    }
+
+    expect(waits).toHaveLength(1);
+
+    abortController.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('does not inspect a GraphQL answer larger than a refusal can be', async () => {
+    const largePayload = {
+      data: null,
+      errors: [
+        {
+          message: 'x'.repeat(20 * 1024),
+          extensions: { code: 'RATE_LIMITED', retryAfterMs: 1 },
+        },
+      ],
+    };
+    const { calls, fetch } = runShim([
+      () =>
+        new Response(JSON.stringify(largePayload), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    ]);
+
+    const response = await fetch(`${API_URL}/graphql`, {
+      method: 'POST',
+      body: '{}',
+    });
+
+    expect(calls).toHaveLength(1);
+    expect((await response.json()).errors[0].message).toHaveLength(20 * 1024);
+  });
+
+  it('exposes the unwrapped fetch for callers that retry on their own', () => {
+    const { fetch, fakeFetch } = runShim([]);
+
+    expect(
+      (fetch as unknown as Record<symbol, unknown>)[
+        Symbol.for('twenty.logicFunction.fetchWithoutRateLimitRetry')
+      ],
+    ).toBe(fakeFetch);
   });
 
   it('leaves other origins untouched', async () => {
