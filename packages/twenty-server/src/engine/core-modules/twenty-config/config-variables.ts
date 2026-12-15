@@ -771,6 +771,16 @@ export class ConfigVariables {
   @CastToPositiveNumber()
   LOGIC_FUNCTION_EXEC_THROTTLE_LIMIT = 1000;
 
+  @ConfigVariablesMetadata({
+    group: ConfigVariablesGroup.LOGIC_FUNCTION_CONFIG,
+    description:
+      'Internal base URL (e.g. http://server:3000) the LOCAL logic function driver uses to reach this server instead of the public SERVER_URL. Requests keep the public Host header. Leave empty to disable.',
+    type: ConfigVariableType.STRING,
+  })
+  @IsOptional()
+  @IsString()
+  LOGIC_FUNCTION_INTERNAL_API_URL: string;
+
   // milliseconds
   @ConfigVariablesMetadata({
     group: ConfigVariablesGroup.LOGIC_FUNCTION_CONFIG,
