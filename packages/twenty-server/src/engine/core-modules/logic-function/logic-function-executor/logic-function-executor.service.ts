@@ -452,11 +452,17 @@ export class LogicFunctionExecutorService {
             : undefined,
       });
 
+    // Optional: lets the local driver send API calls over the internal network instead of hairpinning through the public URL.
+    const internalApiUrl = cleanServerUrl(
+      this.twentyConfigService.get('LOGIC_FUNCTION_INTERNAL_API_URL'),
+    );
+
     return {
       ...serverVariables,
       ...workspaceVariables,
       ...userVariables,
       [DEFAULT_API_URL_NAME]: baseUrl ?? '',
+      ...(internalApiUrl ? { TWENTY_INTERNAL_API_URL: internalApiUrl } : {}),
       // Falls back to the application so cron schedules and install hooks work with nobody triggering.
       [DEFAULT_APP_ACCESS_TOKEN_NAME]: (
         delegatedAccessToken ?? applicationAccessToken
