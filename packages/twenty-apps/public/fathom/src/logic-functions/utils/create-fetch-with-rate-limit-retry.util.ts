@@ -12,6 +12,24 @@ const MAX_ATTEMPTS = 8;
 const MAX_TOTAL_WAIT_MS = 120_000;
 const MAX_RETRY_AFTER_MS = 60_000;
 
+// The local logic-function runner wraps fetch with its own short rate-limit
+// retry. This helper keeps its own budget, so it asks for the unwrapped fetch
+// when the runner offers one; otherwise the two layers would multiply each
+// other's attempts and waits.
+const FETCH_WITHOUT_RATE_LIMIT_RETRY_KEY = Symbol.for(
+  'twenty.logicFunction.fetchWithoutRateLimitRetry',
+);
+
+const getFetchWithoutPlatformRetry = (): typeof fetch => {
+  const platformFetch = globalThis.fetch as typeof fetch &
+    Record<symbol, unknown>;
+  const unwrappedFetch = platformFetch[FETCH_WITHOUT_RATE_LIMIT_RETRY_KEY];
+
+  return typeof unwrappedFetch === 'function'
+    ? (unwrappedFetch as typeof fetch)
+    : platformFetch;
+};
+
 const parseRetryAfterHeaderMs = (retryAfter: string | null): number => {
   if (!isString(retryAfter)) {
     return 0;
@@ -62,8 +80,10 @@ export const createFetchWithRateLimitRetry = (): typeof fetch => {
   let totalWaitMs = 0;
 
   return async (input, options) => {
+    const baseFetch = getFetchWithoutPlatformRetry();
+
     for (let attempt = 1; ; attempt += 1) {
-      const response = await fetch(input, options);
+      const response = await baseFetch(input, options);
       const retryAfterMs = await getRateLimitDelayMs(response);
 
       if (isUndefined(retryAfterMs) || options?.signal?.aborted) {

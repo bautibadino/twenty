@@ -6,6 +6,7 @@ import { type LogicFunctionExecutionContext } from 'twenty-shared/logic-function
 
 import { type FlatApplication } from 'src/engine/core-modules/application/types/flat-application.type';
 import { INTERNAL_API_FETCH_SHIM_SOURCE } from 'src/engine/core-modules/logic-function/logic-function-drivers/drivers/local/constants/internal-api-fetch-shim.constant';
+import { RATE_LIMIT_RETRY_FETCH_SHIM_SOURCE } from 'src/engine/core-modules/logic-function/logic-function-drivers/drivers/local/constants/rate-limit-retry-fetch-shim.constant';
 import { getLocalDepsLayerPath } from 'src/engine/core-modules/logic-function/logic-function-drivers/drivers/local/utils/get-local-deps-layer-path.util';
 import { getLocalSdkLayerPath } from 'src/engine/core-modules/logic-function/logic-function-drivers/drivers/local/utils/get-local-sdk-layer-path.util';
 import { HANDLER_NAME_REGEX } from 'src/engine/metadata-modules/logic-function/constants/handler.contant';
@@ -80,6 +81,7 @@ export class LocalChildProcessRunnerService {
       // Auto-generated. Do not edit.
       const { pathToFileURL } = require('node:url');
       ${INTERNAL_API_FETCH_SHIM_SOURCE}
+      ${RATE_LIMIT_RETRY_FETCH_SHIM_SOURCE}
       (async () => {
         try {
           const builtUrl = pathToFileURL(${JSON.stringify(builtFileAbsPath)});

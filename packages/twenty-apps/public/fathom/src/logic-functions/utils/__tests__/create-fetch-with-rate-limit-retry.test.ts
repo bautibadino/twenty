@@ -141,4 +141,26 @@ describe('createFetchWithRateLimitRetry', () => {
     ).toBe(503);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it('bypasses the runner retry layer when the runner exposes the unwrapped fetch', async () => {
+    const unwrappedFetchMock = vi.fn<typeof fetch>(async () =>
+      Response.json({ data: {} }),
+    );
+    Object.defineProperty(
+      fetchMock,
+      Symbol.for('twenty.logicFunction.fetchWithoutRateLimitRetry'),
+      { value: unwrappedFetchMock, configurable: true },
+    );
+
+    try {
+      await fetchWithRateLimitRetry('https://example.test/graphql', OPTIONS);
+    } finally {
+      delete (fetchMock as unknown as Record<symbol, unknown>)[
+        Symbol.for('twenty.logicFunction.fetchWithoutRateLimitRetry')
+      ];
+    }
+
+    expect(unwrappedFetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
